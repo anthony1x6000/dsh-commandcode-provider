@@ -297,6 +297,8 @@ interface AccountRotationContext {
 export interface CommandCodeAdapterDeps<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> {
   /** 可选的数值耗时接收器；不接收提示词、凭据或错误正文。 */
   onRequestTiming?: RequestTimingSink
+  /** Called when the live model catalog changes, so DSH can refresh its listings. */
+  onCatalogChange?: () => void
   /** Resolve the current connection facts (fresh per request, settings-aware). */
   options: () => C
   /**
@@ -382,27 +384,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
    * failed catalog: the routing rows still serve, and every capability falls
    * back to its snapshot (`KNOWN_EFFORTS` etc.) exactly as before.
    */
-  private readonly gatewayFacts = new GatewayFacts(async (source) => {
-    const headers = { accept: 'application/json', ...IDENTITY_ENCODING_HEADER, ...attributionHeaders() }
-    // Both views are asked for together: awaiting the capability probe after
-    // the routing read would add a full round trip (and up to a second timeout
-    // budget) to every cold start and TTL refresh. `allSettled` keeps the
-    // failure semantics separate — a failed routing read still throws so the
-    // caller falls back to the warm/disk catalog, while a failed capability
-    // probe only leaves the snapshots in charge.
-    const [routing, probe] = await Promise.allSettled([
-      this.http.fetchJson(`${source.apiBase}/provider/v1/models`, headers, MODELS_TIMEOUT_MS),
-      this.http.fetchJson(`${source.apiBase}/provider/v1/models?view=client`, headers, MODELS_TIMEOUT_MS),
-    ])
-    if (routing.status === 'rejected') throw routing.reason
-    const { status, record } = routing.value
-    if (status < 200 || status >= 300) throw new Error(`models endpoint returned ${status}`)
-    if (record === undefined) return record
-    const capabilities = probe.status === 'fulfilled' && probe.value.status >= 200 && probe.value.status < 300
-      ? probe.value.record
-      : undefined
-    return capabilities === undefined ? record : mergeCapabilityView(record, capabilities)
-  })
+  private readonly gatewayFacts: GatewayFacts
   private readonly http: AccountHttp
   private readonly fetchImpl: typeof fetch
   private readonly resolveAttachments: ResolveAttachments | undefined
@@ -448,6 +430,29 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     this.http = new AccountHttp(this.fetchImpl)
     this.resolveAttachments = deps.resolveAttachments
     this.surfaceOffload = deps.imageOffload ?? ENGINE_IMAGE_POLICY
+    this.gatewayFacts = new GatewayFacts(async (source) => {
+      const headers = { accept: 'application/json', ...IDENTITY_ENCODING_HEADER, ...attributionHeaders() }
+      // Both views are asked for together: awaiting the capability probe after
+      // the routing read would add a full round trip (and up to a second timeout
+      // budget) to every cold start and TTL refresh. `allSettled` keeps the
+      // failure semantics separate — a failed routing read still throws so the
+      // caller falls back to the warm/disk catalog, while a failed capability
+      // probe only leaves the snapshots in charge.
+      const [routing, probe] = await Promise.allSettled([
+        this.http.fetchJson(`${source.apiBase}/provider/v1/models`, headers, MODELS_TIMEOUT_MS),
+        this.http.fetchJson(`${source.apiBase}/provider/v1/models?view=client`, headers, MODELS_TIMEOUT_MS),
+      ])
+      if (routing.status === 'rejected') throw routing.reason
+      const { status, record } = routing.value
+      if (status < 200 || status >= 300) throw new Error(`models endpoint returned ${status}`)
+      if (record === undefined) return record
+      const capabilities = probe.status === 'fulfilled' && probe.value.status >= 200 && probe.value.status < 300
+        ? probe.value.record
+        : undefined
+      return capabilities === undefined ? record : mergeCapabilityView(record, capabilities)
+    }, () => {
+      this.deps.onCatalogChange?.()
+    })
   }
 
   /**

@@ -121,7 +121,22 @@ function parseCatalog(value: unknown, apiBase: string): CommandCodeModel[] {
   if (!isRecord(value) || value.object !== 'list' || !Array.isArray(value.data)) throw providerError('Unexpected Command Code models response shape', 'PROVIDER_PROTOCOL_ERROR')
   const rows = value.data.map(raw => normalizeModel(raw, apiBase, false)).filter((row): row is CommandCodeModel => row !== undefined)
   if (rows.length === 0) throw providerError('Command Code returned an empty model catalog', 'PROVIDER_PROTOCOL_ERROR')
-  return rows
+  return dedupeModels(rows)
+}
+
+/** A model id may appear once: DSH rejects a catalog with duplicate ids. */
+function dedupeModels(rows: readonly CommandCodeModel[]): CommandCodeModel[] {
+  const seen = new Set<string>()
+  return rows.filter(row => {
+    if (seen.has(row.id)) return false
+    seen.add(row.id)
+    return true
+  })
+}
+
+/** Whether two catalogs would present different models or capabilities. */
+function catalogChanged(previous: readonly CommandCodeModel[], next: readonly CommandCodeModel[]): boolean {
+  return previous !== next && JSON.stringify(previous) !== JSON.stringify(next)
 }
 async function readCache(source: GatewaySource): Promise<CommandCodeModel[]> {
   if (!source.modelsCachePath) return []
@@ -129,7 +144,7 @@ async function readCache(source: GatewaySource): Promise<CommandCodeModel[]> {
   if (!isRecord(value) || value.version !== MODEL_CACHE_VERSION || value.apiBase !== source.apiBase || !Array.isArray(value.models)) throw new Error('Invalid model cache source')
   const rows = value.models.map(raw => normalizeModel(raw, source.apiBase, true)).filter((row): row is CommandCodeModel => row !== undefined)
   if (rows.length === 0) throw new Error('Empty model cache')
-  return rows
+  return dedupeModels(rows)
 }
 function publish(apiBase: string, rows: readonly CommandCodeModel[]): void {
   published.set(apiBase, new Map(rows.flatMap(row => row.publishedMaxTokens === undefined ? [] : [[row.id, row.publishedMaxTokens] as const])))
@@ -166,7 +181,11 @@ function copyRows(rows: readonly CommandCodeModel[]): CommandCodeModel[] {
 
 export class GatewayFacts {
   private state: CatalogState | undefined
-  constructor(private readonly fetchCatalog: (source: GatewaySource) => Promise<unknown>) {}
+  constructor(
+    private readonly fetchCatalog: (source: GatewaySource) => Promise<unknown>,
+    /** Notified whenever a refresh changes the rows this instance serves. */
+    private readonly onCatalogChange?: () => void,
+  ) {}
   private forSource(source: GatewaySource): CatalogState {
     const identity = JSON.stringify([source.apiBase, source.modelsCachePath])
     if (this.state?.source !== identity) this.state = { source: identity, rows: [], expiresAt: 0, origin: 'none' }
@@ -243,12 +262,20 @@ export class GatewayFacts {
           // 磁盘只能在尚无联网刷新及共享有效事实的冷启动补充来源，不能倒灌。
           if (mayPublish() && !published.has(source.apiBase) && rows.length > 0) publish(source.apiBase, rows)
         }
+        const previous = state.rows
         state.rows = rows
         state.expiresAt = Date.now() + ttl
         // 来源只升不降：一次联网成功后，后来的失败回退仍是「联网过的行」；
         // 从未联网、只拿到磁盘副本时如实记为磁盘来源，`loaded()` 不会用它当首屏。
         if (network) state.origin = 'network'
         else if (state.origin === 'none' && rows.length > 0) state.origin = 'disk'
+        if (catalogChanged(previous, rows)) {
+          try {
+            this.onCatalogChange?.()
+          } catch {
+            // An observer's failure must not turn a healthy catalog refresh into an error.
+          }
+        }
         return rows
       })().finally(() => { delete state.inflight })
     }

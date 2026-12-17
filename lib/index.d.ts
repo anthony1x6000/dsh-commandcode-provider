@@ -1039,6 +1039,8 @@ interface AccountRotationContext {
 interface CommandCodeAdapterDeps<C extends CommandCodeConnectionOptions = CommandCodeConnectionOptions> {
   /** 可选的数值耗时接收器；不接收提示词、凭据或错误正文。 */
   onRequestTiming?: RequestTimingSink;
+  /** Called when the live model catalog changes, so DSH can refresh its listings. */
+  onCatalogChange?: () => void;
   /** Resolve the current connection facts (fresh per request, settings-aware). */
   options: () => C;
   /**

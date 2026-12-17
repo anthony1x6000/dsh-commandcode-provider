@@ -1039,6 +1039,23 @@ test('host apply()：组合已 pin commandcode 时，关闭不动它', async () 
   }
 })
 
+test('host apply()：易变配置更新会通知模型目录观察者', async () => {
+  const sandbox = await selectionSandbox()
+  try {
+    const seen: string[] = []
+    ;(sandbox.ctx as unknown as { on(event: string, listener: (provider: string) => void): () => void })
+      .on('llm/models-updated', (provider) => { seen.push(provider) })
+    const { fiber, config } = await mountHost(sandbox, { webSearch: false })
+    config.set('visibleModels', ['deepseek/deepseek-v4.1-flash'])
+    notifyOwnEntry(sandbox.ctx)
+    await waitFor(() => seen.includes('commandcode'), 'the volatile config update did not announce a model catalog change')
+    assert.deepEqual(seen, ['commandcode'])
+    await fiber.dispose()
+  } finally {
+    await sandbox.dispose()
+  }
+})
+
 test('host apply()：官方设置页已 pin 时 boot 不夺取，也不动 profile', async () => {
   const sandbox = await selectionSandbox()
   try {
