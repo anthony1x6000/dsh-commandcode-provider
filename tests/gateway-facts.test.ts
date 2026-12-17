@@ -266,3 +266,41 @@ test('reasoningEfforts() 拒绝空串与空白串，并复制数组', async () =
   assert.equal(rows[1]?.reasoningEfforts, undefined, 'a blank member reads as unknown, not none')
   assert.equal(rows[2]?.reasoningEfforts, undefined, 'a whitespace-only member reads as unknown, not none')
 })
+
+test('目录刷新只在行集改变时通知观察者', async () => {
+  const s = source('facts-notify')
+  let served: unknown = catalog(90000)
+  let changes = 0
+  const facts = new GatewayFacts(async () => served, () => { changes += 1 })
+  await facts.refresh(s)
+  assert.equal(changes, 1, 'the first successful load reports the new catalog')
+
+  // Expire the in-memory TTL without waiting; the next read must hit the source
+  // again, and identical rows must not notify.
+  const expire = () => { (facts as unknown as { state: { expiresAt: number } }).state.expiresAt = 0 }
+  expire()
+  await facts.refresh(s)
+  assert.equal(changes, 1, 'identical rows do not notify')
+
+  served = { object: 'list', data: [{ id: model, name: '新名字', context_length: 1000000, supported_endpoints: ['/messages'] }] }
+  expire()
+  await facts.refresh(s)
+  assert.equal(changes, 2, 'a changed row notifies')
+})
+
+test('目录刷新折叠重复 id，且失败刷新不通知', async () => {
+  const rows = await new GatewayFacts(async () => ({
+    object: 'list',
+    data: [
+      { id: model, name: '合成模型', context_length: 1000000 },
+      { id: model, name: '重复模型', context_length: 1000000 },
+    ],
+  })).refresh(source('facts-duplicate-ids'))
+  assert.deepEqual(rows.map(row => row.id), [model])
+
+  let changes = 0
+  const empty = await new GatewayFacts(async () => { throw new Error('合成失败') }, () => { changes += 1 })
+    .refresh(source('facts-failed-notify'))
+  assert.deepEqual(empty, [])
+  assert.equal(changes, 0)
+})

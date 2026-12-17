@@ -875,3 +875,36 @@ test('resolveModel() returns no reasoning for a model with no selectable efforts
     rmSync(cachePath, { force: true })
   }
 })
+
+test('a changed catalog notifies consumers and duplicate ids are collapsed', async () => {
+  const catalog = {
+    object: 'list',
+    data: [
+      { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', context_length: 1_000_000 },
+      { id: 'claude-sonnet-5', name: 'Claude Sonnet 5 duplicate', context_length: 1_000_000 },
+      { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context_length: 1_000_000 },
+    ],
+  }
+  const { fetchImpl } = fetchRouting({ '/provider/v1/models': { status: 200, body: catalog } })
+  let changes = 0
+  const adapter = makeAdapter({
+    fetchImpl,
+    onCatalogChange: () => { changes += 1 },
+    options: () => ({
+      apiBase: 'https://api.commandcode.ai',
+      workingDir: '/tmp/project',
+      modelsCachePath: '',
+      requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+      protocol: 'cli' as const,
+      filterModelsByPlan: false,
+    }),
+  })
+
+  const models = await adapter.listModels('commandcode')
+  assert.deepEqual(models.map((model) => model.id).sort(), ['claude-sonnet-5', 'deepseek/deepseek-v4-flash'])
+  assert.equal(changes, 1, 'the first network catalog reports one change')
+
+  await adapter.listModels('commandcode')
+  assert.equal(changes, 1, 'a cached second read does not notify again')
+})

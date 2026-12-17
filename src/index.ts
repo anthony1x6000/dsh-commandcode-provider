@@ -290,6 +290,10 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const adapter: CommandCodeAdapter<HostCommandCodeOptions> = new CommandCodeAdapter({
+    // DSH refreshes pickers and dependent bundles (autocompact, live subagent
+    // routes) on this event; without it a catalog or its filtered view changed
+    // without the runtime knowing.
+    onCatalogChange: () => { ctx.emit('llm/models-updated', PROVIDER) },
     options,
     resolveApiKey,
     // Pre-stream account-scoped rejection: mark the rejected key when the
@@ -599,6 +603,9 @@ export function apply(ctx: Context, config: Config): void {
     const off = loaderEvents.on('loader/volatile-update', () => {
       applySearchSelection(current().webSearch ?? true)
       refreshTuiSettings?.()
+      // `visibleModels`, `modelVisibility` and account changes alter what
+      // `listModels()` returns, even though the network catalog did not move.
+      ctx.emit('llm/models-updated', PROVIDER)
     })
     return () => {
       if (typeof off === 'function') (off as () => void)()

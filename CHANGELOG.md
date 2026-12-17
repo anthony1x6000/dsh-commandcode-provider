@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Model catalog change notifications for DSH 0.3 consumers.** The plugin emits
+  `llm/models-updated` when a live catalog refresh changes the models it
+  serves, and when a volatile config update (visible models, per-model
+  visibility or account changes) can change the filtered list. DSH 0.3 forwards
+  this event to the Web model picker and to Host plugins such as live
+  cross-provider subagent selection, which previously kept a stale Command Code
+  route set until an unrelated event or a restart.
+
+### Fixed
+
+- **Duplicate catalog ids no longer poison model listing.** The HTTP and disk
+  catalogs are deduplicated by id before they are reported; DSH 0.3 rejects an
+  entire provider catalog whose `listModels()` repeats an id.
+
 ## [0.21.2] - 2026-12-17
 
 ### Added
