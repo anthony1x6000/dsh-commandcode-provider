@@ -45,6 +45,7 @@ import { CommandCodeAccountPool, captureAccountSelection } from './accounts.ts'
 import type { CommandCodeAccountSlot, CommandCodeModelAccountRule } from './accounts.ts'
 import { applyCommands } from './commands.ts'
 import { applyUsageRemote } from './usage-remote.ts'
+import { createCommandCodeUsageReader, registerCommandCodeUsageRoute } from './usage-http.ts'
 import { probeCommandCode } from './service-probe.ts'
 import type { CommandCodeCatalog } from './usage-wire.ts'
 import { CommandCodeLoginFlow, loginCredentialRef } from './login.ts'
@@ -465,6 +466,8 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => enrollment.dispose(), 'dsh-commandcode-provider: account enrollment')
   applyUsageRemote(ctx, { adapter, reports: usageReports, login: loginFlow, enrollment, listModels: catalogForEditors, analytics: createAnalyticsReader(ctx, adapter), probe: () => probeCommandCode({ apiBase: options().apiBase }) })
+  const usageReader = createCommandCodeUsageReader({ reports: usageReports })
+  registerCommandCodeUsageRoute(ctx, usageReader, PROVIDER)
 
   // Web search over the Command Code Provider API, exposed through the web
   // capability seam (`ctx.web`). Rides the optional `web` service: a child

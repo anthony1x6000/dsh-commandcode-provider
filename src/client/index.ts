@@ -33,8 +33,9 @@ import { CommandCodeSettingsPage } from './section.tsx'
 import { PLUGIN_PACKAGE_NAME } from './version.ts'
 import { pluginUpdateStore, reportPluginUpdateProgress, startPluginUpdate, type PluginUpdateReply, type PluginUpdateStep, type PluginUpdateTarget } from './plugin-upgrade.ts'
 import { CommandCodeProviderCard } from './card.tsx'
-import { CommandCodePanel, CommandCodeFooterEntry } from './panel-view.tsx'
+import { CommandCodePanel } from './panel-view.tsx'
 import type { PanelInjected } from './panel-view.tsx'
+import { CommandCodeUsageDock, USAGE_DOCK_ID, type CommandCodeUsageDockInjected } from './usage-dock.tsx'
 import { CommandCodeSessionCost, CommandCodeTurnCost } from './session-cost-view.tsx'
 import type { SessionCostInjected } from './session-cost-view.tsx'
 import { startPanelAutoRefresh } from './panel.ts'
@@ -588,26 +589,22 @@ function applyClientSurfaces(
     console.error('[dsh-commandcode-provider] could not register the plans & quota panel:', error)
   }
 
-  // The footer card is registered only where the layout can actually open the
-  // panel behind it: `ctx.inject(['layout'], …)` runs its body when that service
-  // is live and re-runs it if the service is replaced, mirroring how the Remote
-  // namespace is mounted — so a profile without ui-layout (the TUI, a headless
-  // client) never registers the card at all.
-  ctx.inject(['layout'], (layoutCtx) => {
-    try {
-      layoutCtx.slots.inject('sidebar.footer.action', () => layoutCtx.slots.register(
-        // `order` is the only control over position inside a list slot, and the
-        // renderer sorts ascending. ui-cordis's footer chip registers at the
-        // default 0, so 1 sorts after it — but any sibling passing an order ≥ 1
-        // lands between this card and Settings, so "directly above Settings" is
-        // a preference, not a guarantee.
-        { name: 'sidebar.footer.action', id: PANEL_ID, order: 1, locale: PANEL_LOCALE_NS, inject: panelFace },
-        CommandCodeFooterEntry,
-      ))
-    } catch (error: unknown) {
-      console.error('[dsh-commandcode-provider] could not register the sidebar footer card:', error)
-    }
+  // Usage lives in the composer dock (`commandcode-usage`), gated to sessions
+  // using `commandcode`, matching opencode-go, claude-code, and antigravity.
+  const usageDockFace = (): CommandCodeUsageDockInjected => ({
+    openPanel: () => {
+      const layout = ctx.get('layout') as LayoutSelectionSeam | undefined
+      layout?.selectPanel(PANEL_ID)
+    },
   })
+  try {
+    ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register(
+      { name: 'conversation.composer.dock', id: USAGE_DOCK_ID, order: 8, inject: usageDockFace },
+      CommandCodeUsageDock,
+    ))
+  } catch (error: unknown) {
+    console.error('[dsh-commandcode-provider] could not register the composer usage meter:', error)
+  }
 
   // The composer's session-cost figure: an entry in the dock below the input
   // that renders NO surface of its own. The cost is injected into the harness's

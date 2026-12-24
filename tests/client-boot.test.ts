@@ -461,15 +461,18 @@ test('the same apply() also seats the sidebar panel and the composer cost readou
   const { registered } = await boot()
 
   // The plans & quota panel: one keyed `main` cell (the dashboard) and one
-  // `sidebar.footer.action` row (the card that opens it), sharing one id so
-  // `layout.selectPanel('commandcode-panel')` resolves the cell the card means.
+  // no `sidebar.footer.action` row (usage moved to the composer dock meter).
   const panel = registered.get('commandcode-panel') ?? []
   assert.deepEqual(
     panel.map((entry) => entry.name).sort(),
-    ['main', 'sidebar.footer.action'],
-    'the panel id must occupy both the layout cell and the sidebar row',
+    ['main'],
+    'usage moved out of the sidebar footer into the composer dock',
   )
   assert.equal(panel.find((entry) => entry.name === 'main')?.key, 'commandcode-panel')
+
+  const usageDock = registered.get('commandcode-usage') ?? []
+  assert.equal(usageDock.length, 1)
+  assert.equal(usageDock[0]?.name, 'conversation.composer.dock')
 
   // The session-cost entry exists for its SEATS: it renders nothing itself and
   // must NOT take the shipped `stats` cell's id, which would replace the
@@ -495,60 +498,35 @@ test('app registers no surface when remote.credentials is absent (the gate holds
   assert.deepEqual([...registered.keys()], [], 'no surface should register without remote.credentials')
 })
 
-test('the sidebar card is withheld when the layout cannot open the panel', async () => {
-  // The regression this pins: `sidebar.footer.action` RENDERS on every release
-  // that declares it, so `slots.inject` fires and an ungated card would register
-  // — and then do nothing when clicked, because `layout.selectPanel` may never
-  // arrive. A visible button that silently ignores a click is worse than none.
-  // `mountLayout: false` still seats the `main` cell (that registration is
-  // gated by the slot declaration, not by the service).
+test('no sidebar footer card is registered even when layout is mounted or absent', async () => {
   const { registered } = await boot({ mountLayout: false })
   assert.deepEqual(
     (registered.get('commandcode-panel') ?? []).map((entry) => entry.name),
     ['main'],
-    'no layout means no card to open a panel with',
+    'no sidebar footer card is registered',
   )
 
-  // A layout that mounts the service but declares no keyed `main` seat still
-  // gets the CARD: the seat exists and the layout can select panels, but the
-  // cell it points at never registers. The composer readout needs only the dock
-  // slot and is independent of that seam.
   const noMain = await boot({
     declaredSlots: new Set(['settings.section', 'settings.models.provider-card', 'sidebar.footer.action', 'conversation.composer.dock']),
   })
   assert.deepEqual(
     (noMain.registered.get('commandcode-panel') ?? []).map((entry) => entry.name),
-    ['sidebar.footer.action'],
+    [],
     'a layout without a keyed main seat gets no dashboard cell',
   )
   assert.equal(noMain.registered.has('commandcode-session-cost'), true)
+  assert.equal(noMain.registered.has('commandcode-usage'), true)
   assert.equal(noMain.registered.get('commandcode')![0]!.name, 'settings.section')
   assert.equal(noMain.registered.get('llm-commandcode')![0]!.name, 'settings.models.provider-card')
 })
 
-test('the footer card reads the sidebar-quota toggle through its inject face', async () => {
-  // The card gates its own render on `showSidebarQuota`, so the settings
-  // snapshot must reach it through the same inject face that carries `open()`.
-  const { registered } = await boot()
-  const footer = registered.get('commandcode-panel')?.find((entry) => entry.name === 'sidebar.footer.action')
-  assert.ok(footer?.inject, 'the footer row carries its inject face')
-  const face = footer.inject() as { hooks?: { commandCodeSettings?: unknown } }
-  assert.ok(face.hooks?.commandCodeSettings, 'the card needs the settings snapshot to gate itself')
-})
-
-test('the footer card opens the panel cell it shares an id with', async () => {
+test('the usage dock meter opens the panel cell when openPanel is invoked', async () => {
   const { registered, selectedPanels } = await boot()
-
-  // Registration alone opens nothing: the card must not select a panel as a
-  // side effect of being mounted.
   assert.deepEqual(selectedPanels, [], 'registration must not open anything')
-
-  const footer = registered.get('commandcode-panel')?.find((entry) => entry.name === 'sidebar.footer.action')
-  assert.ok(footer?.inject, 'the footer row carries its inject face')
-  const face = footer.inject() as { open: () => void }
-  face.open()
-  // The id the card selects must be the one the `main` cell registered under,
-  // or `selectPanel` would throw and the click would be a dead end.
+  const dock = registered.get('commandcode-usage')?.find((entry) => entry.name === 'conversation.composer.dock')
+  assert.ok(dock?.inject, 'the usage dock entry carries its inject face')
+  const face = dock.inject() as { openPanel: () => void }
+  face.openPanel()
   assert.deepEqual(selectedPanels, ['commandcode-panel'])
 })
 
@@ -575,7 +553,7 @@ test('close() with no layout mounted is a no-op, never a throw', async () => {
   assert.deepEqual(selectedPanels, [])
 })
 
-test('both panel seats bind the panel locale namespace, which is registered', async () => {
+test('the main panel binds the panel locale namespace, which is registered', async () => {
   // The panel follows the harness language through a `t` seat, and a seat only
   // exists when the registration declares the namespace — a missing declaration
   // silently leaves the surfaces English.
@@ -584,7 +562,7 @@ test('both panel seats bind the panel locale namespace, which is registered', as
   const panel = registered.get('commandcode-panel') ?? []
   assert.deepEqual(
     panel.map((entry) => [entry.name, entry.locale]),
-    [['main', 'panel.commandcode'], ['sidebar.footer.action', 'panel.commandcode']],
+    [['main', 'panel.commandcode']],
   )
 })
 
@@ -655,7 +633,7 @@ test('a profile without the settings transport still registers every surface', a
   const { registered, settingsCalls } = await boot({ mountSettings: false })
   assert.equal(registered.has('commandcode'), true, 'the settings page registers without the transport')
   assert.equal(registered.has('llm-commandcode'), true, 'the provider card registers too')
-  assert.equal((registered.get('commandcode-panel') ?? []).length, 2, 'the panel surfaces are unaffected')
+  assert.equal((registered.get('commandcode-panel') ?? []).length, 1, 'the main panel is unaffected')
   assert.equal(settingsCalls.describe, 0, 'there is no directory to read')
 })
 
@@ -718,7 +696,7 @@ test('导航图标：通过宿主 settings.section.icon 按 section id 注册', 
 
 })
 
-test('the footer card opens Command Code settings directly when sidebar.settings exposes openSection', async () => {
+test('the main panel opens Command Code settings directly when sidebar.settings exposes openSection', async () => {
   const openedSections: string[] = []
   const { registered, selectedPanels } = await boot()
   registered.set('sidebar.settings', [{
@@ -731,9 +709,9 @@ test('the footer card opens Command Code settings directly when sidebar.settings
       }),
     },
   } as unknown as { name: string; id?: string; key?: string; locale?: string; inject?: () => object }])
-  const footer = registered.get('commandcode-panel')?.find((entry) => entry.name === 'sidebar.footer.action')
-  assert.ok(footer?.inject)
-  const face = footer.inject() as { open: () => void }
+  const panel = registered.get('commandcode-panel')?.find((entry) => entry.name === 'main')
+  assert.ok(panel?.inject)
+  const face = panel.inject() as { open: () => void }
   face.open()
   assert.deepEqual(openedSections, ['commandcode'])
   assert.deepEqual(selectedPanels, [], 'opening settings directly must not switch the center panel')
