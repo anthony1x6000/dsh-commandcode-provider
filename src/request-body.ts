@@ -216,6 +216,24 @@ function effortOnWire(
 }
 
 /**
+ * The intent for a retry after `stalls` consecutive reasoning loops: `low`
+ * first, then `off`, never above what the caller asked for. The Messages wire
+ * has no `off`, and omitting the field there would restore the default.
+ */
+export function stepDownEffort(
+  requested: string | undefined,
+  supported: readonly string[] | undefined,
+  stalls: number,
+  transport: EffortTransport | 'openai',
+): string | undefined {
+  if (stalls === 0 || requested === 'off') return requested
+  const ladder = ['low', 'off'].filter(level => supported?.includes(level)
+    && (transport !== 'messages' || MESSAGES_WIRE_EFFORTS.includes(level)))
+  const lower = requested === 'low' ? ladder.filter(level => level !== 'low') : ladder
+  return lower[Math.min(stalls, lower.length) - 1] ?? requested
+}
+
+/**
  * Resolve the title call's intent from the configured policy.
  *
  * `off` deliberately falls back to the caller's choice when the model does not

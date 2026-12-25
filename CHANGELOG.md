@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Retries after a reasoning loop no longer resend the same effort.** A retry
+  repeated the identical request and usually looped again. After
+  `REASONING_LIMIT`, ordinary turns for the same session and model now request
+  `low`, then `off`, until a reply succeeds.
 - **Detect shuffled long-clause reasoning loops.** The streaming early-stop
   detector now also recognizes non-periodic loops made of repeated 20+ character
   clauses, the pattern behind the 2026-12-25 `REASONING_LIMIT` failures where the
