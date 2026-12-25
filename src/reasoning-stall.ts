@@ -20,8 +20,14 @@ const PHRASE_MIN_CLAUSE_COVERAGE = 0.85
 const PHRASE_MIN_TAIL_COVERAGE = 0.75
 const CLAUSE_SPLIT = /[.!?\n。！？；;]+/u
 
+/** 长句循环：同一条 20+ 字符的句子在 8K 窗口里反复出现（乱序、不严格周期）。 */
+const CLAUSE_LOOP_MIN_LEN = 20
+const CLAUSE_LOOP_MIN_CHARS = 2_048
+const CLAUSE_LOOP_MIN_COVERAGE = 0.5
+const CLAUSE_LOOP_MIN_REPEATED_OCCURRENCES = 8
+
 export interface ReasoningStallMatch {
-  kind: 'periodic' | 'phrase-loop'
+  kind: 'periodic' | 'phrase-loop' | 'clause-loop'
   reasoningChars: number
   windowChars: number
   coverage: number
@@ -113,6 +119,50 @@ function detectPhraseLoop(tail: string, reasoningChars: number): ReasoningStallM
   return undefined
 }
 
+/** 检测长句打转：少量长句在窗口里乱序反复出现，正文覆盖率极低时误杀风险仍可控。 */
+function detectClauseLoop(tail: string, reasoningChars: number): ReasoningStallMatch | undefined {
+  if (tail.length < MIN_NORMALIZED_CHARS) return undefined
+  const counts = new Map<string, { count: number; chars: number }>()
+  let longChars = 0
+  for (const raw of tail.split(CLAUSE_SPLIT)) {
+    const clause = raw.trim()
+    if (clause.length < CLAUSE_LOOP_MIN_LEN) continue
+    longChars += clause.length
+    const existing = counts.get(clause)
+    if (existing !== undefined) {
+      existing.count += 1
+      existing.chars += clause.length
+    } else {
+      counts.set(clause, { count: 1, chars: clause.length })
+    }
+  }
+  if (longChars < CLAUSE_LOOP_MIN_CHARS) return undefined
+  let repeatedChars = 0
+  let repeatedOccurrences = 0
+  let repeatedSample = ''
+  let repeatedSampleChars = 0
+  for (const [clause, stat] of counts) {
+    if (stat.count < 2) continue
+    repeatedChars += stat.chars
+    repeatedOccurrences += stat.count
+    if (stat.chars > repeatedSampleChars) {
+      repeatedSampleChars = stat.chars
+      repeatedSample = clause
+    }
+  }
+  if (repeatedOccurrences < CLAUSE_LOOP_MIN_REPEATED_OCCURRENCES) return undefined
+  const coverage = repeatedChars / longChars
+  if (coverage < CLAUSE_LOOP_MIN_COVERAGE) return undefined
+  return {
+    kind: 'clause-loop',
+    reasoningChars,
+    windowChars: tail.length,
+    coverage: Number(coverage.toFixed(3)),
+    repetitions: repeatedOccurrences,
+    sample: truncateSample(repeatedSample),
+  }
+}
+
 export interface ReasoningStallDetector {
   /** 追加思考增量；命中高置信度复读循环时返回诊断信息，否则返回 undefined。 */
   push(delta: string): ReasoningStallMatch | undefined
@@ -137,7 +187,9 @@ export function createReasoningStallDetector(): ReasoningStallDetector {
         ? tail.slice(tail.length - REASONING_STALL_WINDOW_CHARS)
         : tail
       const normalized = windowText.replace(/\s+/g, ' ').trim()
-      return detectPeriodicLoop(normalized, totalChars) ?? detectPhraseLoop(normalized, totalChars)
+      return detectPeriodicLoop(normalized, totalChars)
+        ?? detectPhraseLoop(normalized, totalChars)
+        ?? detectClauseLoop(normalized, totalChars)
     },
   }
 }

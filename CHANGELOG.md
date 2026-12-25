@@ -18,6 +18,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Detect shuffled long-clause reasoning loops.** The streaming early-stop
+  detector now also recognizes non-periodic loops made of repeated 20+ character
+  clauses, the pattern behind the 2026-12-25 `REASONING_LIMIT` failures where the
+  model replayed the same screenshot-analysis sentences until the 65,536-token
+  reasoning cutoff. A window whose long clauses are at least 50% repeated across
+  8+ occurrences aborts early with `REASONING_LIMIT` so DSH retries instead of
+  waiting for the cutoff; ordinary deep reasoning that reuses a few long clauses
+  stays below the threshold (#137).
 - **Duplicate catalog ids no longer poison model listing.** The HTTP and disk
   catalogs are deduplicated by id before they are reported; DSH 0.3 rejects an
   entire provider catalog whose `listModels()` repeats an id.
