@@ -69,6 +69,56 @@ test('detects non-periodic shuffled short-phrase loop (2026-11-13 trace pattern)
   assert.ok(matched.coverage >= 0.85)
 })
 
+test('detects non-periodic shuffled long-clause loop (2026-12-25 trace pattern)', () => {
+  const seeds = [
+    'Let me look at the live screenshot at 1920x1026: the tab row starts at the left edge and the white space sits to the right.',
+    'In the reference the tab bar bottom border line extends to the right edge too, while the category links row stays centered.',
+    'Wait — maybe the user means the white space above the category links row rather than the tab bar fill color.',
+    'The "Explore the catalog" text is at x≈1135-1285 and the "Get More" button is at x≈1305-1405.',
+    'The tab row bottom border line extends from x≈835 to x≈1405 and the tabs are absolutely positioned at left 0.',
+    'Let me capture a screenshot at 1920x1026 with the installed style and compare it against the reference image.',
+    'So the user is asking about the white space to the right of the tabs inside the tab bar, not the page background.',
+    'Actually, maybe the white space comes from the horizontal-tabs container spanning the full width of the card.',
+    'Let me inspect the actual DOM for elements that might create a white space to the right of the tabs.',
+    'The bottom border line at y≈125 passes under the "Get More" button and stops at the card edge.',
+    'The white space to the right of the tabs is from x≈1023 to x≈1175, which is about 152 pixels.',
+    'In the probe, the horizontal tabs are 570px wide with padding 48px 0 6px and the border spans the card.',
+  ]
+  let state = 0xC0FFEE
+  const next = () => {
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    return state
+  }
+  let text = ''
+  while (text.length < 26_000) text += `${seeds[next() % seeds.length]} `
+  const detector = createReasoningStallDetector()
+  let matched = undefined
+  for (let offset = 0; offset < text.length; offset += 100) {
+    matched = detector.push(text.slice(offset, offset + 100))
+    if (matched) break
+  }
+  assert.ok(matched, 'expected shuffled long-clause loop to be detected')
+  assert.equal(matched.kind, 'clause-loop')
+  assert.ok(matched.reasoningChars >= REASONING_STALL_MIN_CHARS)
+  assert.ok(matched.coverage >= 0.5)
+  assert.ok(matched.repetitions >= 24)
+})
+
+test('does not trigger on fresh reasoning that repeats a few long clauses below threshold', () => {
+  const detector = createReasoningStallDetector()
+  const recurring = 'Let me verify the tab row border extends from x≈835 to x≈1405 and the category links row stays centered.'
+  const prefixes = ['Wardrobe', 'Outfits', 'Catalog', 'Get More', 'Explore', 'Search', 'Header', 'Filter', 'Card', 'Grid']
+  for (let step = 0; step < 400; step++) {
+    const fresh = [
+      `${prefixes[step % prefixes.length]} panel step ${step}: verify element_${step}.tsx and branch ${step * 7 % 89}.`,
+      `Wait. If width_${step} is ${step + 12}px then margin_${step} = ${(step * 2654435761) >>> 0}.`,
+      `OK. Moving to the next check ${step + 1} with constraint alpha_${step} < beta_${step + 3}.`,
+    ].join(' ')
+    const paragraph = step % 12 === 0 ? `${fresh} ${recurring}` : fresh
+    assert.equal(detector.push(`${paragraph}\n`), undefined)
+  }
+})
+
 test('does not trigger below minimum volume threshold', () => {
   const detector = createReasoningStallDetector()
   const unit = 'Let me write. Go. OK. '
