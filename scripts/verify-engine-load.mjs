@@ -1437,8 +1437,9 @@ async function checkReasoningRetry(staged, engineModules) {
       })
       agent.followup(llm.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] }))
       await agent.whenIdle()
-      assert.deepEqual(requests, Array.from({ length: scenario.requests }, () => ({
-        model, max_tokens: scenario.maxTokens, reasoning_effort: 'high',
+      // Each retry after a reasoning loop steps the effort down.
+      assert.deepEqual(requests, ['high', 'low', 'off', 'off'].slice(0, scenario.requests).map(reasoning_effort => ({
+        model, max_tokens: scenario.maxTokens, reasoning_effort,
       })), scenario.name)
 
       const events = agent.session.snapshotEvents()
