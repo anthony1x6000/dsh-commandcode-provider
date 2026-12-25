@@ -20,7 +20,7 @@ function scriptedAdapter(script: string[]) {
   const run = async (extra: Partial<GenerateOptions> = {}) => {
     const call = collect(adapter.stream({
       provider: 'commandcode', model: MODEL, messages: [userMessage('hi')],
-      sessionId: 'session-a' as GenerateOptions['sessionId'], ...extra,
+      sessionId: 'session-a' as NonNullable<GenerateOptions['sessionId']>, ...extra,
     }))
     await call.catch((error: unknown) => assert.equal((error as { code?: string }).code, 'REASONING_LIMIT'))
   }
@@ -35,7 +35,7 @@ test('retries after a reasoning loop step the effort down, then restore it after
 
 test('a reasoning loop never raises a caller-chosen effort', async () => {
   const { efforts, run } = scriptedAdapter([STALLED_STREAM])
-  const reasoningEffort = 'low' as GenerateOptions['reasoningEffort']
+  const reasoningEffort = 'low' as NonNullable<GenerateOptions['reasoningEffort']>
   await run({ reasoningEffort })
   await run({ reasoningEffort })
   assert.deepEqual(efforts, ['low', 'off'])
@@ -44,6 +44,6 @@ test('a reasoning loop never raises a caller-chosen effort', async () => {
 test('a reasoning loop does not lower the effort of other sessions', async () => {
   const { efforts, run } = scriptedAdapter([STALLED_STREAM])
   await run()
-  await run({ sessionId: 'session-b' as GenerateOptions['sessionId'] })
+  await run({ sessionId: 'session-b' as NonNullable<GenerateOptions['sessionId']> })
   assert.deepEqual(efforts, [undefined, undefined])
 })
