@@ -1351,6 +1351,12 @@ declare class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Comman
   stream(options: GenerateOptions$1): AsyncIterable<StreamChunk>;
   private streamWithTiming;
   /**
+   * Consecutive reasoning loops per session and model. A retry resends the same
+   * request, so without a change it tends to loop again. Only ordinary turns
+   * count: auxiliary calls share the session id but not its failure.
+   */
+  private readonly reasoningStalls;
+  /**
    * One turn, with at most one output-ceiling downshift.
    *
    * The ceiling a model accepts is not published anywhere the request can be

@@ -24,7 +24,7 @@ import {
   withSurfaceOffload, coreBudget, imageVersionBytes,
 } from './request-images.ts'
 import { hasImageContent, blockText, messagesCarryImages } from './message-codecs.ts'
-import { titleEffortIntent, buildCliBody, buildMessagesBody, buildOpenAIBody, assignMaxTokens } from './request-body.ts'
+import { stepDownEffort, titleEffortIntent, buildCliBody, buildMessagesBody, buildOpenAIBody, assignMaxTokens } from './request-body.ts'
 import type { CommandCodeUsageReport } from './usage-types.ts'
 import { windowVerdict, parseWindowLimit } from './usage-parser.ts'
 import { type GenerateConnectDeps, connectGenerate, HeaderTimeoutHistory, providerSessionId } from './generate-connection.ts'
@@ -167,6 +167,11 @@ const LONE_SURROGATE_PATTERN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\
  * where a bare `JSON.stringify` is 0.59 ms.
  */
 const ANY_SURROGATE_PATTERN = /[\uD800-\uDFFF]/
+
+function reasoningStallKey(options: GenerateOptions): string | undefined {
+  if (options.purpose !== undefined || options.sessionId === undefined) return undefined
+  return JSON.stringify([options.sessionId, options.model])
+}
 
 /**
  * Drop lone surrogate halves from one outgoing string.
@@ -1121,6 +1126,13 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
   }
 
   /**
+   * Consecutive reasoning loops per session and model. A retry resends the same
+   * request, so without a change it tends to loop again. Only ordinary turns
+   * count: auxiliary calls share the session id but not its failure.
+   */
+  private readonly reasoningStalls = new Map<string, number>()
+
+  /**
    * One turn, with at most one output-ceiling downshift.
    *
    * The ceiling a model accepts is not published anywhere the request can be
@@ -1154,6 +1166,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       connection.maxOutputTokens,
     )
     const budget: { max: number; sent?: number } = { max: initialMax }
+    const stallKey = reasoningStallKey(options)
     for (let attempt = 0; ; attempt++) {
       let delivered = false
       try {
@@ -1161,8 +1174,12 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
           delivered = true
           yield chunk
         }
+        if (stallKey !== undefined) this.reasoningStalls.delete(stallKey)
         return
       } catch (error) {
+        if (stallKey !== undefined && error instanceof LlmError && error.code === 'REASONING_LIMIT') {
+          this.reasoningStalls.set(stallKey, (this.reasoningStalls.get(stallKey) ?? 0) + 1)
+        }
         const ceiling = delivered || budget.sent === undefined ? undefined : outputCeilingRefusal(connection.apiBase, options.model, budget.sent, error)
         if (attempt > 0 || ceiling === undefined) throw error
         budget.max = Math.min(budget.max, ceiling)
@@ -1238,6 +1255,8 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
     const effortIntent = options.purpose === 'session-title'
       ? titleEffortIntent(connection.titleEffort, supported, options.reasoningEffort as string | undefined)
       : options.reasoningEffort as string | undefined
+    const stallKey = reasoningStallKey(options)
+    const stalls = stallKey === undefined ? 0 : this.reasoningStalls.get(stallKey) ?? 0
 
     const systemText = [
       options.system ?? '',
@@ -1271,7 +1290,7 @@ export class CommandCodeAdapter<C extends CommandCodeConnectionOptions = Command
       const facts = {
         maxTokens,
         omitMaxTokens,
-        effortIntent,
+        effortIntent: stepDownEffort(effortIntent, supported, stalls, target),
         reasoningEfforts: liveEfforts,
         // Reuse the lookup `stream()` already did: a model with no effort
         // levels offers nothing for the thinking switch to control.
